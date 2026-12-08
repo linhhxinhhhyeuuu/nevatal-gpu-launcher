@@ -1,0 +1,28 @@
+
+name: Nevatal Windows GPU Check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  system-check:
+    runs-on: windows-2022
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Inspect Windows, CPU, RAM and GPU
+        shell: pwsh
+        run: |
+          ./scripts/Detect-System.ps1
+
+      - name: Report runner limits
+        shell: pwsh
+        run: |
+          Write-Host "Temporary GitHub Actions runner"
+          Write-Host "No GPU or paid service will be provisioned"
