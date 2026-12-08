@@ -1,0 +1,83 @@
+name: Nevatal GPU Launcher Hybrid
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/nevatal-hybrid.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    name: Detect GPU and choose CPU/GPU
+    runs-on: windows-2022
+    timeout-minutes: 10
+
+    steps:
+      - name: Detect hardware and select execution mode
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+
+          $os = (Get-CimInstance Win32_OperatingSystem).Caption
+          $cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name
+          $logical = (Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors
+          $ramGB = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB, 2)
+
+          $gpuName = "Not detected"
+          $gpuMode = "CPU"
+          $nvidiaSmi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
+
+          if ($nvidiaSmi) {
+            $gpuOutput = & nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>$null
+            if ($LASTEXITCODE -eq 0 -and $gpuOutput) {
+              $gpuName = ($gpuOutput | Select-Object -First 1).ToString().Trim()
+              if ($gpuName -match "NVIDIA") {
+                $gpuMode = "GPU"
+              }
+            }
+          }
+
+          $cuda = "Not detected"
+          if ($env:CUDA_PATH) {
+            $cuda = $env:CUDA_PATH
+          } elseif (Get-Command nvcc -ErrorAction SilentlyContinue) {
+            $cuda = (& nvcc --version | Select-String "release" | Select-Object -First 1).ToString().Trim()
+          }
+
+          if ($gpuName -match "Tesla T4") {
+            $gpuMode = "GPU (Tesla T4)"
+          }
+
+          $report = [ordered]@{
+            project = "Nevatal GPU Launcher Hybrid"
+            checkedAtUtc = (Get-Date).ToUniversalTime().ToString("o")
+            operatingSystem = $os
+            cpu = $cpu
+            logicalProcessors = $logical
+            memoryGB = $ramGB
+            gpu = $gpuName
+            cuda = $cuda
+            selectedMode = $gpuMode
+            note = if ($gpuMode -like "GPU*") {
+              "NVIDIA GPU detected by nvidia-smi. This runner exposed a GPU."
+            } else {
+              "No usable NVIDIA GPU detected. CPU fallback selected; no GPU is simulated."
+            }
+          }
+
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          $report | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 artifacts/hardware-report.json
+          $report | Format-List | Out-String | Write-Host
+
+          "selected_mode=$gpuMode" >> $env:GITHUB_OUTPUT
+          "gpu_name=$gpuName" >> $env:GITHUB_OUTPUT
+
+      - name: Upload hardware report
+        uses: actions/upload-artifact@v4
+        with:
+          name: nevatal-hardware-report
+          path: artifacts/hardware-report.json
+          if-no-files-found: error
